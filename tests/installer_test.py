@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -838,6 +839,21 @@ class IniTest(unittest.TestCase):
             self.assertIn('vk_present = fifo', text)
             self.assertEqual(ini.get_language(text), 'ja')
 
+    def written(self, data, lang):
+        """The bytes of an xcx.ini holding data after ini.write."""
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'xcx.ini'
+            path.write_bytes(data)
+            ini.write(d, lang)
+            self.assertEqual([p.name for p in Path(d).iterdir()], ['xcx.ini'])
+            return path.read_bytes()
+
+    def test_write_leaves_a_file_without_repeated_keys_alone(self):
+        for text in ('[game]\r\nlang = de\r\n# x', '\ufeff[language]\nLANG = "de"  \n\n[display]\nfps_limit = 30',
+                     '[game]\nlang = de\nbloom = 0\nbloom = 1\n'):
+            with mock.patch('installer.ini.os.replace', side_effect=AssertionError('written')):
+                self.assertEqual(self.written(text.encode(), 'de'), text.encode())
+
 
 class EventsTest(unittest.TestCase):
     def test_lines_are_json_and_the_log_is_english(self):
@@ -992,6 +1008,17 @@ class CliTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / 'xcx.ini').write_text('[language]\nlang = de\n', encoding='utf-8')
             self.assertEqual(auto_language(Path(d), {'lang': 'ja'}), 'de')
+
+    def test_auto_language_keeps_the_last_of_two(self):
+        # the game uses the last lang line, so that one stays (#824)
+        from installer.cli import auto_language
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'xcx.ini'
+            path.write_text('[game]\nlang = en-US\n\n[language]\nlang = fr\n', encoding='utf-8')
+            lang = auto_language(Path(d), {'lang': 'en-US'})
+            self.assertEqual(lang, 'fr')
+            ini.write(d, lang)
+            self.assertEqual(path.read_text(encoding='utf-8'), '[game]\nlang = en-US\n\n[language]\nlang = fr\n')
 
     def test_auto_language_falls_back_to_the_recorded_one(self):
         from installer.cli import auto_language
