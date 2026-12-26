@@ -1046,19 +1046,20 @@ class CliTest(unittest.TestCase):
         self.assertIn('{install}/game', prepare['args'])
 
     def test_launcher_upscaler_choices_are_values_the_game_takes(self):
-        # recomplauncher.json's Upscaling setting writes display/upscaler; each value must be one of the UPSCALER row's
-        # (runtime/cfg_rows/graphics.inc), and FSR 4 is offered, as the setup gets its library for the launcher
+        # recomplauncher.json's Upscaling setting writes upscaler with no section, so it edits the line wherever the game
+        # keeps it; each value must be one of the UPSCALER row's (runtime/cfg_rows/graphics.inc), and FSR 4 is offered,
+        # as the setup gets its library for the launcher
         import re
         root = Path(__file__).resolve().parent.parent
         settings = json.loads((root / 'recomplauncher.json').read_text(encoding='utf-8'))['settings']
         upscaler = next(s for s in settings if s['id'] == 'upscaler')
-        values = [c['set']['display/upscaler'] for c in upscaler['choices']]
+        values = [c['set']['upscaler'] for c in upscaler['choices']]
         row = re.search(r'CFG_ROW\("UPSCALER", "graphics", "[a-z0-9]+", "([a-z0-9|]+)"',
                         (root / 'runtime' / 'cfg_rows' / 'graphics.inc').read_text(encoding='utf-8'))
         self.assertIsNotNone(row)
         self.assertEqual([v for v in values if v not in row.group(1).split('|')], [])
         self.assertIn('fsr4', values)
-        self.assertIn(upscaler['defaults']['display/upscaler'], values)
+        self.assertIn(upscaler['defaults']['upscaler'], values)
 
 
 class RecentTest(unittest.TestCase):
