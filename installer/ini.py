@@ -5,8 +5,12 @@ A new file starts from xcx.ini.example, whose lines are all commented defaults. 
 `# lang = ...` line of the example is activated (every version of the example has one), else the line is added to
 [game], created at the end if missing: the section `lang`'s row gives (runtime/cfg_rows/game.inc), so the Setup and the
 game's own save put it in the same place. Other lines, comments and line order stay as they are.
+
+RecompLauncher edits the first line of a key and the game uses the last, so `write` also leaves one line of each key
+the launcher sets without a section (merge_repeated).
 """
 import codecs
+import contextlib
 import os
 import re
 from pathlib import Path
@@ -22,8 +26,8 @@ PLAYABLE = tuple(code for code in LANGUAGES if code not in SAME_AS)
 # Their text falls back to the Switch shared fonts (runtime/ov_system.c), which the installer does not extract.
 NEED_SHARED_FONTS = ('ko', 'zh-CN', 'zh-TW', 'zh-Hans', 'zh-Hant')
 
-# The key this module sets and its row's section (runtime/cfg_rows/).
-SECTIONS = {'lang': 'game'}
+# The keys recomplauncher.json sets without a section, each with its row's section (runtime/cfg_rows/).
+SECTIONS = {'lang': 'game', 'fps_limit': 'display', 'upscaler': 'graphics'}
 
 # Lines as cfg_load and line_section (runtime/cfg.c) read them: only \n ends a line, blanks are spaces and tabs (and a
 # \r at the end), a key's case and one XCX_ prefix don't count, and there are no comments behind a value.
@@ -65,6 +69,26 @@ def used_line(found):
     return next((f for f in reversed(found) if value_of(f[2])), found[-1])
 
 
+def merge_repeated(text):
+    """text with one line for each key of SECTIONS that has several, holding the value the game uses. It stays where
+    the key's own section has it, else where the used line is. Every other line is unchanged."""
+    text, nul, unread = text.partition('\0')   # the game stops reading at a NUL
+    lines = LINE.findall(text)
+    for key, home in SECTIONS.items():
+        found = active_lines(lines, key)
+        if len(found) < 2:
+            continue
+        used = used_line(found)
+        kept = used if used[1] == home else next((f for f in reversed(found) if f[1] == home), used)
+        m = kept[2]
+        # the plain key: RecompLauncher finds neither another case nor the XCX_ prefix
+        lines[kept[0]] = f'{m[1]}{key}{m[2]}{used[2][3]}{m[4]}{m[5]}'
+        for i, _, _ in reversed(found):
+            if i != kept[0]:
+                del lines[i]
+    return ''.join(lines) + nul + unread
+
+
 def set_language(text, lang):
     """text with `lang = <lang>`; see the module docstring."""
     lines = LINE.findall(text)
@@ -104,8 +128,8 @@ def read(path):
 
 
 def write(dest, lang, example=None):
-    """Write dest/xcx.ini with lang; an existing file keeps its other lines, and one with nothing to change is not
-    written. Returns the path."""
+    """Write dest/xcx.ini with lang and without repeated keys (merge_repeated); an existing file keeps its other lines,
+    and one with nothing to change is not written. Returns the path."""
     path = Path(dest) / 'xcx.ini'
     bom = b''
     if path.is_file():
@@ -116,10 +140,19 @@ def write(dest, lang, example=None):
         text = Path(example).read_text(encoding='utf-8')
     else:
         text = ''
-    new = text if get_language(text) == lang else set_language(text, lang)
+    new = merge_repeated(text)
+    if get_language(new) != lang:
+        new = set_language(new, lang)
     if path.is_file() and new == text:
         return path
     tmp = path.with_name('xcx.ini.tmp')
-    tmp.write_bytes(bom + new.encode('utf-8'))
-    os.replace(tmp, path)
+    try:
+        tmp.write_bytes(bom + new.encode('utf-8'))
+        os.replace(tmp, path)
+    except OSError:
+        # The game already plays this language from the file as it is, so merging can wait for the next run
+        if playable(get_language(text)) != lang:
+            raise
+        with contextlib.suppress(OSError):
+            tmp.unlink()
     return path
